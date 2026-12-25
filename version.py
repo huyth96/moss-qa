@@ -1,7 +1,7 @@
 """Version shown in the window and written into every bug report."""
 from pathlib import Path
 
-VERSION = "2.3.0"
+VERSION = "2.3.1"
 
 
 def full() -> str:

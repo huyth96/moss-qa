@@ -1,6 +1,6 @@
 ﻿# Build Moss QA. Chạy bằng build.cmd, hoặc cap-nhat.cmd để lấy bản mới rồi build.
 #   -Test    chạy toàn bộ test trước khi build
-#   -CI      dùng trên GitHub Actions: không hỏi, không thay bản trong dist, không mở app
+#   -CI      chỉ build thử: không hỏi, không thay bản trong dist, không mở app
 param([switch]$Test, [switch]$CI)
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'  # tải tệp nhanh hơn nhiều

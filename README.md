@@ -53,7 +53,7 @@ git commit -m "Sửa lỗi …"
 git push
 ```
 
-Mỗi lần push, GitHub Actions chạy lại toàn bộ test và build trên một máy Windows sạch. Thấy dấu xanh ở tab **Actions** rồi hãy báo mọi người cập nhật.
+`build.cmd -Test` dừng lại nếu có test không đạt. Chỉ push khi lệnh này chạy xong, rồi báo mọi người bấm **cap-nhat.cmd**.
 
 Trong tệp log của người dùng, dòng đầu của `thong-tin.txt` ghi phiên bản và mã commit. `luot/*.txt` là nhật ký từng app, `luot/*.xml` là màn hình tool nhìn thấy lúc bị lỗi. Có thể đưa tệp `.xml` đó vào `monkey.choose()` trong một test để tái hiện lỗi mà không cần điện thoại.
 
