@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; script-src 'unsafe-inline' 'unsafe-eval'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none';">
+<title>Moss QA</title>
+<!--STYLE-->
+</head>
+<body>
+<aside>
+ <div class="logo"><svg width="37" height="37" viewBox="0 0 40 40" fill="none">
+ <rect width="40" height="40" rx="12" fill="#11634e"/>
+ <path d="M11 26Q6 9 31 8Q32 29 16 30" fill="#b9ef9a"/>
+ <path d="M9.5 20 16 26 27 14" stroke="#11634e" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/>
+ <path d="M9 19.5 15 25" stroke="#fff" stroke-width="3.6" stroke-linecap="round"/></svg>
+ <strong>Moss <span>QA</span></strong></div>
+ <div class="cap">KHÔNG GIAN LÀM VIỆC</div>
+ <nav id="nav"></nav>
+ <div class="spacer"></div>
+ <div id="support"></div>
+ <div class="foot"><div id="online"></div><small>Moss QA &nbsp;·&nbsp; v<!--VERSION--></small></div>
+</aside>
+<main>
+ <header><h1 id="title">Tổng quan</h1><div class="row" id="toolbar"></div></header>
+ <div id="scroll"><div class="wrap">
+  <div id="activity"></div>
+  <section id="body"><div class="empty">Đang tìm điện thoại…</div></section>
+ </div></div>
+</main>
+<dialog id="dialog"></dialog>
+<div role="status" id="toast" hidden></div>
+<template id="landscape">
+<svg class="scenery" viewBox="0 0 560 240" preserveAspectRatio="xMaxYMax slice" fill="none" aria-hidden="true">
+ <defs>
+  <linearGradient id="sky" x2="1" y2=".35"><stop stop-color="#134d41"/><stop offset="1" stop-color="#4a987a"/></linearGradient>
+  <linearGradient id="fade"><stop stop-color="#134d41"/><stop offset="1" stop-color="#134d41" stop-opacity="0"/></linearGradient>
+  <path id="pine" d="M0 0-9 20H-5L-14 35H-8L-18 51H-2V60H2V51H18L8 35H14L5 20H9Z"/>
+ </defs>
+ <path fill="url(#sky)" d="M0 0H560V240H0Z"/>
+ <circle cx="396" cy="82" r="67" fill="#cfdc90" opacity=".09"/>
+ <circle cx="396" cy="82" r="48" fill="#e5e8a4" opacity=".15"/>
+ <circle cx="396" cy="82" r="34" fill="#ffe4a2"/>
+ <path d="M182 60h43m-29-8h15m255 20h53m-37-8h19M306 31h15m-6 5h26" stroke="#b2d6b3" opacity=".5" stroke-width="2" stroke-linecap="round"/>
+ <path d="m0 168 106-45 53 7 120-62 70 49 49-19 40 12 54-39 68 30v139H0Z" fill="#84b792"/>
+ <path d="m178 171 101-103-19 42 29-8-6 20 55 47Z" fill="#acd0a0"/>
+ <path d="M0 153q75-9 111-21t115-14Q401 167 560 94v146H0Z" fill="#579e7c"/>
+ <path d="M0 147q116-60 258 4c95 43 215-17 302-25v114H0Z" fill="#28775f"/>
+ <path d="M46 227c169-70 219-28 304-67 65-29 123-57 210-49v129H46Z" fill="#a5c979"/>
+ <path d="M220 240c27-51 191-52 153-70-34-16 38-43 93-53-65 17-113 41-78 49 74 18-107 42-110 74Z" fill="#f2e2a3"/>
+ <path d="M466 118V66" stroke="#163f35" stroke-width="3" stroke-linecap="round"/>
+ <path d="M467 67c16-7 24 12 46 3l-9 11 8 10c-18 8-26-9-45-3Z" fill="#ffbf77"/>
+ <path d="m479 76 4 4 8-8" stroke="#64411d" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+ <g fill="#175d4e"><use href="#pine" transform="translate(338 120) scale(.8)"/><use href="#pine" transform="translate(323 143) scale(.55)"/><use href="#pine" transform="translate(126 84) scale(1.5)"/><use href="#pine" transform="translate(167 112) scale(1.1)"/><use href="#pine" transform="translate(198 119) scale(.7)"/></g>
+ <path d="M0 169Q155 134 316 240H0Zm359 71q86-22 118-61t83-18v79Z" fill="#164e40"/>
+ <g fill="#103e35"><use href="#pine" transform="translate(507 104) scale(1.75)"/><use href="#pine" transform="translate(543 70) scale(2.5)"/><use href="#pine" transform="translate(468 139) scale(1.13)"/><use href="#pine" transform="translate(225 134) scale(1.7)"/><use href="#pine" transform="translate(260 169) scale(1.2)"/><path d="M331 240q97-60 229-54v54Z"/></g>
+ <path d="M0 0H260V240H0Z" fill="url(#fade)"/>
+</svg>
+</template>
+<!--SCRIPT-->
+</body></html>

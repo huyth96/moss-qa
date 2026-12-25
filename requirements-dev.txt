@@ -1,0 +1,4 @@
+# Only for smoke_ui.py, smoke_many.py and make_icon.py
+-r requirements.txt
+playwright
+Pillow

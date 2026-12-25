@@ -1,0 +1,14 @@
+.venv/
+build/
+dist/
+__pycache__/
+*.py[cod]
+*.spec
+commit.txt
+
+# Data of the program. It lives in %LOCALAPPDATA%\MossQA and never belongs here.
+*.sqlite3*
+*.log
+runs/
+reports/
+MossQA-log-*.zip
