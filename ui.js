@@ -382,7 +382,7 @@ function help(){
  ['1. Kết nối điện thoại','Trong Cài đặt, mở Giới thiệu điện thoại rồi bấm 7 lần vào Số bản dựng để có Tùy chọn nhà phát triển. Xiaomi, Redmi và POCO thì bấm vào Phiên bản MIUI hoặc Phiên bản HyperOS. Bật Gỡ lỗi USB, cắm cáp, mở khóa rồi chọn Cho phép. Đánh dấu Luôn cho phép từ máy tính này để lần sau không bị hỏi lại. Xiaomi, Redmi và POCO cần bật thêm Gỡ lỗi USB (Cài đặt bảo mật), nếu không máy sẽ chặn mọi thao tác bấm.'],
  ['2. Chuẩn bị màn hình','Đặt khóa màn hình là Không hoặc Vuốt. Moss QA không nhập mã PIN, nên máy đang khóa bằng PIN, hình vẽ hoặc mật khẩu sẽ bị bỏ qua. Nếu bật Đóng app và tắt màn hình khi chạy xong, máy có mã PIN sẽ tự khóa sau mỗi app chạy theo lịch, nên các app sau trong ngày và lịch hôm sau đều bị bỏ qua. Chạy tất cả không bị ảnh hưởng vì mỗi máy chỉ tắt màn hình một lần ở cuối. Khi đang chạy, đừng dùng điện thoại hoặc rút cáp.'],
  ['3. Hồ sơ từng máy','Trong Thiết bị, bấm Chạy trên thẻ của một máy để thử các app chưa đạt hôm nay trên riêng máy đó. Mỗi điện thoại có một hồ sơ riêng. Rút ra cắm lại hoặc đổi cổng USB vẫn là hồ sơ đó. Trong Thiết bị, bấm Hồ sơ để đổi tên, xem 14 ngày gần đây và ảnh của từng lượt. Máy không dùng nữa thì bấm Ẩn máy, lịch sử vẫn được giữ. Máy đã ẩn bị bỏ khỏi danh sách Chọn từng máy, nên nếu hiện lại thì hãy chọn lại trong Cấu hình. Nếu đó là máy duy nhất được chọn cho một app, hãy đổi máy trong Cấu hình trước.'],
- ['4. Thêm ứng dụng','Dán link CH Play, link thử nghiệm hoặc tên gói Android. Bạn cũng có thể chọn từ ứng dụng đã cài trên một máy đang cắm. Nếu bật tự cài, Moss QA cài ứng dụng miễn phí còn thiếu từ CH Play. Hãy đăng nhập CH Play và tham gia thử nghiệm kín trước nếu cần.'],
+ ['4. Thêm ứng dụng','Dán link CH Play, link thử nghiệm hoặc tên gói Android. Có nhiều app thì dán cả danh sách, mỗi dòng một link. Bạn cũng có thể chọn từ ứng dụng đã cài trên một máy đang cắm. Nếu bật tự cài, Moss QA cài ứng dụng miễn phí còn thiếu từ CH Play. Hãy đăng nhập CH Play và tham gia thử nghiệm kín trước nếu cần.'],
  ['5. Bấm ngẫu nhiên','Moss QA mở app rồi bấm ngẫu nhiên các nút trên màn hình, mặc định 15 lần. Công cụ chỉ bấm trong app, tránh quảng cáo, nút mua, xóa, gửi, đăng xuất và ô nhập liệu. Khi hết nút mới, công cụ cuộn xuống để tìm tiếp. Nếu bấm làm mở app khác, công cụ sẽ quay lại app đang thử. Với app dạng web mở trong Chrome, hãy mở Chrome một lần và làm xong màn hình chào trước. Moss QA nhận ra nút theo chữ nên vẫn có thể nhầm, hãy dùng tài khoản thử.'],
  ['6. Lưu ý với game','Game làm bằng Godot, Unity và nhiều game khác tự vẽ nút nên Android không đọc được. Khi đó Moss QA chạm điểm ngẫu nhiên ở vùng giữa màn hình và không biết mình chạm vào nút nào. App thường có màn hình không đọc được thì công cụ không bấm bừa. Hãy khai báo điện thoại là thiết bị thử nghiệm trong AdMob để không ảnh hưởng tài khoản quảng cáo.'],
  ['7. Kết quả của một lượt','Lượt đạt khi app mở được, làm xong kịch bản và vẫn chạy ở cuối lượt. App bị văng, bị treo hoặc bắt buộc cập nhật thì báo Lỗi, Moss QA không bấm cập nhật. App tự đóng mà Android không ghi lỗi thì được mở lại để bấm tiếp, và kết quả ghi số lần tự đóng. Máy bị rút, bị khóa, thiếu app hoặc không bấm được lần nào thì ghi Bỏ qua. Xem lý do, ảnh và nhật ký trong Lịch sử.'],
@@ -463,15 +463,20 @@ function modal(kind,title,body,submit,archive=false){
   saving=true;$('#submit').disabled=true;
   try{
    let id=editId;
+   let note='Đã lưu cấu hình ứng dụng.',next='home';
    if(kind==='run')await api('run',{pid:id,slots,batch:batchLimit()});
    else{
     const values={id:id||undefined,package:$('#package').value.trim(),name:$('#name').value.trim(),start:$('#start').value,
       time:$('#time').value.slice(0,5),enabled:$('#enabled').checked,batch:batchLimit(),
       close:$('#shutdown').checked,auto_install:$('#autoInstall').checked,slots,steps:readSteps()};
-    id=(await api('save',values)).id;
+    if(!id&&severalApps()){
+     const {added,known,archived}=await api('save_many',values);
+     id=added[0];if(added.length>1)next='allapps';
+     note=`Đã thêm ${added.length} ứng dụng.${known.length?` ${known.length} app có sẵn được giữ nguyên.`:''}${archived.length?` ${archived.length} app đang nằm trong mục lưu trữ.`:''}`;
+    }else id=(await api('save',values)).id;
    }
-   dialog.close();page='home';$('#scroll').scrollTop=0;await loadData(id);
-   if(kind!=='run')toast('Đã lưu cấu hình ứng dụng.');
+   dialog.close();page=next;$('#scroll').scrollTop=0;await loadData(id);
+   if(kind!=='run')toast(note);
   }catch(err){toast(err.message)}
   finally{saving=false;if(dialog.open)updateSlots()}
  };
@@ -634,15 +639,27 @@ function deviceControls(v){return `${slotBox(v.slots)}
 function stepControls(){return `<div class="between"><b>Kịch bản sau khi mở app</b><small id="stepCount"></small></div>
  <p class="hint" style="margin-top:6px">Bấm ngẫu nhiên chỉ bấm trong app, tránh quảng cáo, nút mua, xóa, gửi, đăng xuất và ô nhập liệu. Để trống kịch bản nếu chỉ cần kiểm tra mở app.</p>
  <div id="steps"></div><div class="line" style="margin-top:12px">${kinds.map(([id,name])=>btn('append',name,'add','small','data-kind="'+id+'"')).join('')}</div>`;}
+// A pasted list, or a link with other words around it. The program picks out the apps.
+const severalApps=()=>/\S[\s,;]+\S/.test($('#package').value.trim());
+function updatePackages(){
+ const box=$('#package'),many=severalApps();
+ box.rows=Math.min(8,Math.max(2,box.value.split('\n').length));
+ $('#nameBox').hidden=many;
+ $('#manyHint').textContent=many?'Mỗi app lấy tên gói làm tên hiển thị. Cấu hình bên dưới dùng cho tất cả app trong danh sách.':
+  'Có nhiều app? Dán cả danh sách, mỗi dòng một link.';
+ $('#submit').lastChild.data=many?'Thêm các ứng dụng':'Thêm ứng dụng';
+}
 function edit(p){
  editId=p?.id||null;
  const v=p||{package:'',name:'',slots:[],steps:[freshStep('random')],batch:12,enabled:false,close:true,auto_install:true,start:state.day,time:'09:00'};
  modal('edit',p?'Cấu hình ứng dụng':'Thêm ứng dụng',`
  <section>
  <div class="between"><label for="package">Liên kết CH Play hoặc tên gói Android</label>${p?'':btn('pick','Chọn app đã cài','phone','plain small')}</div>
- <input id="package" maxlength="2048" required ${p?'readonly':'autofocus'} value="${esc(v.package)}" placeholder="https://play.google.com/store/apps/details?id=… hoặc com.example.app">
+ ${p?`<input id="package" required readonly value="${esc(v.package)}">`:
+  `<textarea id="package" rows="2" maxlength="20000" required autofocus spellcheck="false" aria-describedby="manyHint" placeholder="https://play.google.com/store/apps/details?id=… hoặc com.example.app"></textarea>
+ <p class="hint" id="manyHint" aria-live="polite"></p>`}
  <div id="picker"></div>
- <label style="margin-top:12px">Tên hiển thị <small>· tùy chọn</small><input id="name" value="${esc(v.name)}" maxlength="90" placeholder="Dùng tên gói nếu để trống"></label>
+ <label id="nameBox" style="margin-top:12px">Tên hiển thị <small>· tùy chọn</small><input id="name" value="${esc(v.name)}" maxlength="90" placeholder="Dùng tên gói nếu để trống"></label>
  </section>
  <section>${deviceControls(v)}</section>
  <section>
@@ -655,6 +672,7 @@ function edit(p){
  ${stepControls()}
  </section>`,p?'Lưu thay đổi':'Thêm ứng dụng',!!p);
  setSteps(v.steps);
+ if(!p)updatePackages();
 }
 function pick(){
  const picker=$('#picker');
@@ -820,7 +838,11 @@ async function act(node){
   }catch(err){box.textContent=err.message}
   finally{guest.disabled=false}
  }
- if(key==='pkg'){$('#package').value=d.package;$('#picker').innerHTML='';$('#name').focus()}
+ if(key==='pkg'){
+  const box=$('#package');
+  box.value=severalApps()?box.value.trim()+'\n'+d.package:d.package;
+  $('#picker').innerHTML='';updatePackages();(severalApps()?box:$('#name')).focus();
+ }
  if(key==='archive'||key==='restore'){
   await api('archive',{pid,archived:key==='archive'});
   dialog.close();await loadData();toast(key==='archive'?'Đã lưu trữ và tắt lịch. Lịch sử vẫn còn trong danh sách ứng dụng.':'Đã khôi phục ứng dụng. Lịch tự động đang tắt.');
@@ -887,6 +909,7 @@ document.addEventListener('change',e=>{
 document.addEventListener('input',e=>{
  if(e.target.matches('.step input'))updatePoint(e.target.closest('.step'));
  if(e.target.id==='batch')updateSlots();
+ if(e.target.id==='package')updatePackages();
  if(e.target.id==='draft')noteDraft=e.target.value;
  if(e.target.id==='search')packageList();
 });

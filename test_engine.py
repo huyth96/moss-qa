@@ -189,6 +189,20 @@ class PhonesTest(CoordinatorTest):
         for bad in (0, 51, '3', None):
             self.assertFalse(self.bridge.invoke('goal', {'value': bad})['ok'])
 
+    def test_paste_many_apps(self):
+        first = self.save()
+        revision = self.app.revision
+        links = '\n'.join('https://play.google.com/apps/testing/' + p for p in ('vn.qa.demo', 'vn.qa.b', 'vn.qa.c'))
+        result = self.app.command('save_many', dict(package=links, name='', steps=RANDOM, batch=2, id=first))
+        self.assertEqual((len(result['added']), result['known'], result['archived']), (2, ['vn.qa.demo'], []))
+        self.assertGreater(self.app.revision, revision)
+        self.assertEqual([p['package'] for p in self.app.store.projects()], ['vn.qa.c', 'vn.qa.b', 'vn.qa.demo'])
+        again = self.bridge.invoke('save_many', dict(package=links, steps=RANDOM))
+        self.assertIn('đã có trong Moss QA', again['error'])
+        for bad in (dict(package='vn.qa.d\n???'), dict(package='vn.qa.d', steps=[dict(type='wait', seconds=99)]), {}):
+            self.assertFalse(self.bridge.invoke('save_many', bad)['ok'], bad)
+        self.assertEqual(len(self.app.store.projects()), 3)
+
     def test_play_page_and_app_list_need_a_ready_phone(self):
         pid = self.save()
         self.assertEqual(['vn.qa.demo'], self.app.command('packages', {'slot': 102}))
@@ -318,7 +332,8 @@ class RunTest(CoordinatorTest):
         self.assertTrue(inside.wait(5))
         self.assertEqual('Bấm 3/15', self.app.snapshot()['activity']['steps']['101'])
         for action, data in [('run', {'pid': pid}), ('archive', {'pid': pid, 'archived': True}),
-                             ('save', {'package': 'vn.qa.other'}), ('store', {'pid': pid, 'slot': 101})]:
+                             ('save', {'package': 'vn.qa.other'}),
+                             ('save_many', {'package': 'vn.qa.other'}), ('store', {'pid': pid, 'slot': 101})]:
             self.assertFalse(self.bridge.invoke(action, data)['ok'])
         self.store_page.assert_not_called()
         self.app.command('stop', {'run': rid + 1})

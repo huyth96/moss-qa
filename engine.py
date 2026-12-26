@@ -14,7 +14,7 @@ import time
 from daily import by_day
 import devices
 from fleet import is_usb, listed, number
-from db import Store, _batch, _package, _slots, validate_shared
+from db import Store, _batch, _package, _slots, packages_in, validate_shared
 from reports import export_report
 import bug_report
 
@@ -518,6 +518,20 @@ class Coordinator:
                 if p.get('steps'):
                     devices.validate_steps(p['steps'])
                 result = self.store.save(p)
+                self.revision += 1
+                return result
+        if action == 'save_many':
+            with self.lock:
+                self._idle()
+                packages = packages_in(d.get('package'))
+                for package in packages:
+                    devices.validate_package(package)
+                if d.get('steps'):
+                    devices.validate_steps(d['steps'])
+                result = self.store.save_many(packages, {k: v for k, v in d.items() if k != 'id'})
+                if not result['added']:
+                    raise ValueError('Các ứng dụng này đã có trong Moss QA.' + (
+                        ' Hãy kiểm tra cả mục lưu trữ.' if result['archived'] else ''))
                 self.revision += 1
                 return result
         if action == 'archive':

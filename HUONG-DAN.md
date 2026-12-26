@@ -37,6 +37,7 @@ Bấm **Hồ sơ** để:
 ## Chạy lần đầu
 
 1. Chọn **Thêm ứng dụng**. Dán liên kết CH Play như `https://play.google.com/store/apps/details?id=com.example.app`, liên kết thử nghiệm như `https://play.google.com/apps/testing/com.example.app`, hoặc tên gói như `com.example.app`. Bạn cũng có thể bấm **Chọn app đã cài** để lấy từ một máy đang cắm.
+   - **Thêm nhiều app một lần:** dán cả danh sách vào ô đó, mỗi dòng một link, rồi bấm **Thêm các ứng dụng**. Tất cả app trong danh sách dùng chung cấu hình bạn chọn bên dưới. App đã có sẵn được giữ nguyên.
 2. Giữ nguyên kịch bản mặc định **Bấm ngẫu nhiên 15 lần** rồi lưu.
 3. Nếu dùng bản thử nghiệm kín, người thử cần tự tham gia trên Google Play bằng tài khoản của điện thoại đó. Moss QA không tự đăng ký tham gia.
 4. Chọn **Chạy ngay** rồi xem kết quả trong **Lịch sử**.

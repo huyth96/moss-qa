@@ -152,6 +152,7 @@ def check():
 
         # New app: every plugged-in phone and fifteen random taps by default.
         ui.click('new')
+        assert 'Dán cả danh sách' in ui.text('#manyHint') and ui.text('#submit') == 'Thêm ứng dụng'
         assert page.is_checked('[name=pick][value=all]') and page.is_hidden('#slots')
         assert page.evaluate('selected()') == [] and ui.text('#slotCount') == '3 máy sẵn sàng'
         assert page.input_value('#batch') == '12' and ui.text('#batchPlan') == 'Cả 3 máy cùng lúc'
@@ -203,6 +204,33 @@ def check():
         # The app is limited to two phones and can never reach the default goal of twelve.
         assert 'App này chỉ chạy trên 2 máy, mục tiêu là 12 máy' in ui.text('.goal-gap')
         assert 'Chưa đủ máy, bỏ qua hoặc dừng' in ui.text('.legend')
+
+        # A whole list pasted at once: a line that cannot be read adds nothing, known apps are kept.
+        ui.click('new')
+        links = [f'https://play.google.com/apps/testing/vn.demo.{n}' for n in ('lab', 'one', 'two', 'three')]
+        page.fill('#package', '\n'.join([*links, 'không phải link']))
+        assert page.is_hidden('#nameBox') and ui.text('#submit') == 'Thêm các ứng dụng'
+        ui.fits()
+        ui.shot('paste-many')
+        page.click('#submit')
+        page.wait_for_selector('#formError:has-text("không phải link")')
+        assert len(c.store.projects()) == 1 and page.is_enabled('#submit')
+        page.fill('#package', links[1])
+        assert page.is_visible('#nameBox') and ui.text('#submit') == 'Thêm ứng dụng'
+        page.fill('#package', '\n'.join(links))
+        ui.submit()
+        page.wait_for_selector('#toast:has-text("Đã thêm 3 ứng dụng. 1 app có sẵn được giữ nguyên.")')
+        assert [x['package'] for x in c.store.projects()] == ['vn.demo.three', 'vn.demo.two', 'vn.demo.one', 'vn.demo.lab']
+        assert c.store.project(p['id']) == p and page.locator('[data-page=allapps].active, [data-page=allapps][aria-current]').count()
+        ui.fits()
+        ui.shot('paste-done')
+        for x in c.store.projects()[:3]:
+            with c.store._db(write=True) as db:
+                db.execute('DELETE FROM projects WHERE id=?', (x['id'],))
+        c.revision += 1
+        ui.nav('home')
+        page.evaluate(f"loadData({p['id']})")
+        page.wait_for_selector('.project')
 
         # Back to "every phone"; an app with a schedule.
         ui.click('edit')

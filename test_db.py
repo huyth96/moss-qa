@@ -7,7 +7,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from db import Store
+from db import MAX_PASTE, Store, packages_in
 from fleet import DEFAULT_STEPS
 
 sqlite3_connect = sqlite3.connect
@@ -51,6 +51,53 @@ class TestStore(unittest.TestCase):
         self.assertEqual(test['package'], 'com.moss.hello_world')
         with self.assertRaises(ValueError):
             self.store.save(dict(test, package=p['package']))
+
+    def test_pasted_list_of_apps(self):
+        text = '''Link app nè:   https://play.google.com/apps/testing/vn.demo.one
+            2. https://play.google.com/store/apps/details?hl=vi&id=vn.demo.two&gl=VN.
+
+            - vn.demo.three
+            * vn.demo.four, vn.demo.five; vn.demo.six
+            Game mới (https://play.google.com/apps/testing/vn.demo.seven)
+            market://details?id=vn.demo.eight  PLAY.google.com/store/apps/details?id=vn.demo.nine
+            \u200bhttps://play.google.com/apps/testing/vn.demo.one\ufeff'''
+        names = 'one two three four five six seven eight nine'.split()
+        self.assertEqual(packages_in(text), ['vn.demo.' + n for n in names])
+        self.assertEqual(packages_in(text.replace('\n', '\r\n')), ['vn.demo.' + n for n in names])
+        self.assertEqual(packages_in('vn.demo.one'), ['vn.demo.one'])
+        for bad, shown in (('vn.demo.one\nxin chào', 'xin chào'), ('vn.demo.one\nhttps://example.com/x', 'example.com'),
+                           ('https://play.google.com/store/apps/dev?id=1', 'dev?id=1'), ('App: vn.demo.one', 'App:'),
+                           ('https://play.google.com.evil.com/apps/testing/vn.demo.one', 'evil.com')):
+            with self.assertRaises(ValueError) as error:
+                packages_in(bad)
+            self.assertIn(shown, str(error.exception))
+        for bad in ('', ' \n ,; ', None, ['vn.demo.one']):
+            with self.assertRaises(ValueError):
+                packages_in(bad)
+        many = [f'vn.demo.app{n}' for n in range(MAX_PASTE + 1)]
+        self.assertEqual(packages_in('\n'.join(many[:-1])), many[:-1])
+        with self.assertRaises(ValueError):
+            packages_in('\n'.join(many))
+
+    def test_save_many_keeps_existing_apps_and_is_all_or_none(self):
+        old = self.add(name='Đang thử')
+        stored = self.add(package='vn.demo.stored')
+        self.store.set_archived(stored['id'], True)
+        settings = dict(start='2026-12-26', time='10:30', enabled=True, batch=3, close=False, auto_install=True,
+                        slots=[], steps=[dict(type='random', count=20)], name='Bỏ qua tên này')
+        result = self.store.save_many(['vn.demo.one', old['package'], 'vn.demo.stored', 'vn.demo.two'], settings)
+        self.assertEqual((result['known'], result['archived']), ([old['package']], ['vn.demo.stored']))
+        for pid, package in zip(result['added'], ('vn.demo.one', 'vn.demo.two'), strict=True):
+            self.assertEqual(self.store.project(pid), dict(settings, id=pid, name=package, package=package, archived=False))
+        self.assertEqual(self.store.project(old['id']), old)
+        self.assertTrue(self.store.project(stored['id'])['archived'])
+        before = self.store.projects()
+        for bad in (dict(settings, time='25:00'), dict(settings, start='26/12'), dict(settings, slots=[5])):
+            with self.assertRaises(ValueError):
+                self.store.save_many(['vn.demo.three'], bad)
+        with self.assertRaises(ValueError):
+            self.store.save_many(['vn.demo.three', 'not a package'], settings)
+        self.assertEqual(self.store.projects(), before)
 
     def test_scenario_defaults_to_random_taps_and_may_be_empty(self):
         p = self.add()

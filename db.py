@@ -77,6 +77,7 @@ CREATE TABLE IF NOT EXISTS settings (
 )
 """
 _BACKUP = 'mossqa-truoc-khi-dung-may-that'
+MAX_PASTE = 100
 
 
 def _stamp():
@@ -111,6 +112,28 @@ def _package(value):
     if len(value) > 255 or not re.fullmatch(r'[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+', value):
         raise ValueError(error)
     return value
+
+
+def packages_in(text):
+    """Every app in a pasted list, in order and once each. Words around a link in a chat message are ignored."""
+    if not isinstance(text, str):
+        raise ValueError('Danh sách ứng dụng không hợp lệ.')
+    found = {}
+    # Chat apps slip invisible characters into copied text.
+    for line in re.sub('[\u200b-\u200f\u2060\ufeff]', '', text).splitlines():
+        words = re.split(r'[\s,;]+', re.sub(r'^\s*(?:\d+[.)]|[-*•+])\s+', '', line).strip(' \t,;'))
+        links = [w for w in words if re.search(r'play\.google\.com/|^market:', w, re.I)]
+        for word in links or filter(None, words):
+            try:
+                found[_package(word.strip('<>()[]"\'').rstrip('.:') if links else word)] = True
+            except ValueError:
+                raise ValueError(f'Không đọc được dòng “{line.strip()[:80]}”. '
+                                 'Mỗi dòng cần một link CH Play hoặc tên gói.') from None
+    if not found:
+        raise ValueError('Hãy dán ít nhất một link CH Play hoặc tên gói.')
+    if len(found) > MAX_PASTE:
+        raise ValueError(f'Mỗi lần thêm tối đa {MAX_PASTE} ứng dụng.')
+    return list(found)
 
 
 def _steps(items):
@@ -540,10 +563,26 @@ class Store:
                            steps=:steps, archived=:archived, auto_install=:auto_install
                            WHERE id=:id''', dict(p, id=pid))
             else:
-                pid = db.execute('''INSERT INTO projects
-                    (name, package, start, time, enabled, batch, "close", slots, steps, archived, auto_install)
-                    VALUES (:name,:package,:start,:time,:enabled,:batch,:close,:slots,:steps,:archived,:auto_install)''', p).lastrowid
+                pid = self._insert(db, p)
             return self._project(db, pid)
+
+    @staticmethod
+    def _insert(db, p):
+        return db.execute('''INSERT INTO projects
+            (name, package, start, time, enabled, batch, "close", slots, steps, archived, auto_install)
+            VALUES (:name,:package,:start,:time,:enabled,:batch,:close,:slots,:steps,:archived,:auto_install)''', p).lastrowid
+
+    def save_many(self, packages, data):
+        """Add every new app with the same settings, all or none. Apps already here are left as they are."""
+        added, known, archived = [], [], []
+        with self._db(write=True) as db:
+            for package in packages:
+                row = db.execute('SELECT archived FROM projects WHERE package=?', (package,)).fetchone()
+                if row:
+                    (archived if row[0] else known).append(package)
+                else:
+                    added.append(self._insert(db, _params(dict(data, package=package, name=package, archived=False))))
+        return dict(added=added, known=known, archived=archived)
 
     def set_archived(self, pid, archived):
         if not isinstance(archived, bool):
