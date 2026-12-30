@@ -109,7 +109,7 @@ Moss QA mở phiên bản đang có trên máy, không vào CH Play để tìm b
 
 Nếu máy chưa có app, bật **Tự cài** để cài ứng dụng miễn phí từ CH Play. Hãy đăng nhập CH Play trên điện thoại trước. Công cụ chờ tối đa 5 phút. Nếu tắt tự cài hoặc không cài được, lượt đó được ghi **Bỏ qua**. Moss QA không tải APK ngoài, không thanh toán và không xác minh tài khoản thay bạn.
 
-Nếu app bắt buộc cập nhật, lượt đó báo **Lỗi** và Moss QA không bấm cập nhật. Để cập nhật, vào **Tất cả app**, bấm ô của app trên máy đó rồi chọn **Trang CH Play**, cập nhật rồi chạy lại.
+Nếu app bắt buộc cập nhật và bạn đã bật **Tự cài**, Moss QA mở đúng trang của app trên CH Play, bấm **Cập nhật** một lần, chờ tối đa 15 phút rồi chạy lại. App không bắt buộc cập nhật thì Moss QA giữ nguyên bản đang cài. Nhiều game còn tải thêm dữ liệu ở lần mở đầu. Khi màn hình hiện phần trăm đang tải, Moss QA chờ tối đa 15 phút rồi mới bấm tiếp. Nếu CH Play chưa có bản mới hoặc hỏi thêm điều gì, lượt đó báo **Lỗi** kèm lý do. Khi đó, vào **Tất cả app**, bấm ô của app trên máy đó rồi chọn **Trang CH Play** để tự cập nhật.
 
 ## Lịch 14 ngày
 

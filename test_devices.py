@@ -91,6 +91,7 @@ class Phone:
         self.hint = "confirmed"  # Android's note about full-screen apps was read
         self.reader = False  # accepts screen.jar, so screens are read without waiting for them to stand still
         self.activities = ""
+        self.view = ""  # line of the view tree that says who draws the window
         self.keeps_open = set()  # windows that ignore BACK
         self.opens = MAIN  # what the launcher icon leads to, None when Android refuses
         self.keyboard = self.shade = False
@@ -172,8 +173,10 @@ class Phone:
                     f"  mCurrentFocus=Window{{{self.token} u0 {self.front}}}\n  mFocusedApp=ActivityRecord{{a1 u0 {self.front} t12}}")
         if start("dumpsys window windows"):
             owner = "com.android.systemui" if self.front == "NotificationShade" else "android"
+            kind = "BASE_APPLICATION" if self.token == Phone().token else "APPLICATION"
             return (f"  Window #4 Window{{{self.token} u0 {self.front}}}:\n    mDisplayId=0 mSession=Session{{b1 1337:1000}}\n"
-                    f"    mOwnerUid=1000 showForAllUsers=false package={owner} appop=NONE")
+                    f"    mOwnerUid=1000 showForAllUsers=false package={owner} appop=NONE\n"
+                    f"    mAttrs={{(0,0)(fillxfill) sim={{adjust=resize}} ty={kind} fmt=TRANSLUCENT")
         if start("dumpsys input_method"):
             return "    mInputShown=true" if self.keyboard else ""
         if start("pm path "):
@@ -187,6 +190,8 @@ class Phone:
             return ""
         if start("dumpsys activity activities"):
             return self.activities
+        if start("dumpsys activity '"):
+            return self.view if cmd.split("'")[1] == self.front else ""
         if start("pidof "):
             return "" if self.ended else "4321"
         if start("cmd package resolve-activity"):
@@ -1043,6 +1048,37 @@ class LaunchTests(DeviceTest):
                 self.assertEqual(self.phone.taps, [])
                 self.assertNotIn("Tải về / Download", Path(result["log"]).read_text(encoding="utf-8-sig"))
 
+    def test_mandatory_update_is_taken_from_play_once(self):
+        gate = screen("Tải về / Download", "Thoát / Exit", text="Có phiên bản mới. Vui lòng tải và cài đặt phiên bản mới để tiếp tục chơi.")
+        for steps, message in ((taps(3),), "bấm ngẫu nhiên 3 lần."), ((dict(type="wait", seconds=5),), "hoàn tất kiểm thử."):
+            with self.subTest(steps=steps):
+                self.phone.screen = lambda: gate
+                calls = []
+                def update(session, package, note):
+                    calls.append((package, self.phone.front))
+                    self.phone.screen = lambda: screen("Chơi")
+                with patch.object(d.play_install, "update", update), patch.object(d.play_install, "leave_listing"):
+                    result = self.simulate(steps, auto_install=True)
+                self.assertEqual((result["status"], result["message"]), ("pass", "Đã cập nhật từ CH Play, mở ứng dụng và " + message))
+                self.assertEqual(calls, [(PKG, HOME)])  # the old game was closed first
+        self.assertEqual(self.tapped(), ["tap 540 660"] * 3)
+
+    def test_mandatory_update_that_play_cannot_give(self):
+        gate = screen("Tải về / Download", "Thoát / Exit", text="Có phiên bản mới. Vui lòng tải và cài đặt phiên bản mới để tiếp tục chơi.")
+        self.phone.screen = lambda: gate
+        nothing = d.play_install.InstallUnavailable("CH Play chưa có bản mới cho tài khoản trên máy này.")
+        for effect, words, times in ((nothing, "yêu cầu cập nhật. CH Play chưa có bản mới", 1), (None, "vẫn yêu cầu cập nhật", 1)):
+            with patch.object(d.play_install, "update", side_effect=effect) as update, patch.object(d.play_install, "leave_listing"):
+                result = self.simulate([taps(3)], auto_install=True)
+            self.assertEqual((result["status"], update.call_count), ("fail", times))
+            self.assertIn(words, result["message"])
+            self.assertTrue(result["screenshot"])  # the prompt, not the page of CH Play
+            self.assertIn("Tải về", Path(result["log"]).with_suffix(".xml").read_text(encoding="utf-8"))
+        with patch.object(d.play_install, "update") as update:
+            self.assertIn("Đã dừng kiểm thử", self.simulate([taps(3)])["message"])
+        update.assert_not_called()  # automatic installs are off
+        self.assertEqual(self.phone.taps, [])
+
     def test_text_check_accepts_combining_marks(self):
         self.phone.screen = lambda: screen("Ca\u0300i \u0111\u0103\u0323t")
         self.assertEqual(self.simulate([dict(type="assert", text="cài đặt")])["status"], "pass")
@@ -1606,6 +1642,109 @@ class RandomTapTests(DeviceTest):
         self.assertEqual((result["status"], result["message"]), ("pass", "Đã mở ứng dụng và bấm ngẫu nhiên 15 lần."))
         self.assertEqual(len(self.tapped()), 15)
         self.assertFalse([line for line in self.notes(result) if "Đã rời" in line])
+
+    def test_game_drawn_by_native_code_is_played(self):
+        # Read from a Samsung SM-A205F: Android sees one empty frame, as it does for a page that is still loading.
+        self.phone.opens = f"{PKG}/vn.moss.game.MyNativeActivity"
+        native = "    View Hierarchy:\n            android.app.NativeActivity$NativeContentView{875396c V.ED..... ......ID 0,0-1507,720}"
+        empty = view("android.view.View")
+        asked = lambda: sum(c.startswith("dumpsys activity '") for c in self.phone.commands)
+        for shown in (lambda: empty, lambda: None):
+            with self.subTest(readable=shown() is not None), patch.multiple(d.monkey, **REAL):
+                self.phone.commands.clear()
+                self.phone.taps.clear()
+                self.phone.screen, self.phone.view = shown, native
+                result = self.simulate([taps(15)])
+                self.assertEqual((result["status"], result["message"]), ("pass", "Đã mở ứng dụng và bấm ngẫu nhiên 15 lần."))
+                self.assertEqual((len(self.tapped()), asked()), (15, 1))
+        # The same empty frame without that view stays untouched.
+        self.phone.taps.clear()
+        self.phone.screen, self.phone.view = lambda: empty, "    View Hierarchy:"
+        with patch.multiple(d.monkey, **REAL):
+            result = self.simulate([taps(15)])
+        self.assertEqual((result["status"], self.phone.taps), ("skip", []))
+
+    def test_native_game_that_is_busy_at_first_is_asked_again(self):
+        self.phone.opens = f"{PKG}/vn.moss.game.MyNativeActivity"
+        ready = self.phone.now + 14
+        def hang(cmd):  # Android gives up on a hanging app after a few seconds and prints no views
+            if cmd.startswith("dumpsys activity '") and self.phone.now < ready:
+                self.phone.advance(5)
+                return ""
+        self.phone.on_command = hang
+        self.phone.view = "    View Hierarchy:\n   android.app.NativeActivity$NativeContentView{875396c V.ED.....}"
+        self.phone.screen = lambda: view("android.view.View")
+        with patch.multiple(d.monkey, **REAL):
+            result = self.simulate([taps(15)])
+        self.assertEqual((result["status"], len(self.tapped())), ("pass", 15), result)
+
+    def test_dialog_and_web_page_over_a_native_game_are_not_blind(self):
+        self.phone.opens = f"{PKG}/vn.moss.game.MyNativeActivity"
+        self.phone.view = "    View Hierarchy:\n   android.app.NativeActivity$NativeContentView{875396c V.ED.....}"
+        with patch.multiple(d.monkey, **REAL):
+            self.phone.screen = lambda: screen("Mua 49.000 ₫", "Để sau")
+            result = self.simulate([taps(6)])
+            self.assertEqual({line.split("• ")[-1] for line in self.notes(result) if "/6" in line}, {"“Để sau”"})
+            self.phone.taps.clear()
+            self.phone.screen = lambda: WEB_PAGE
+            self.assertEqual((self.simulate([taps(6)])["status"], self.phone.taps), ("skip", []))
+            # A dialog that Android cannot read has the title of the game but is another window.
+            for unread in (lambda: None, lambda: view("android.widget.ImageView", "[200,700][880,1500]")):
+                self.phone.taps.clear()
+                self.phone.token, self.phone.screen = Phone().token, lambda: view("android.view.View")
+                def offer(_):
+                    if len(self.phone.taps) == 3:
+                        self.phone.token, self.phone.screen = "aaaa111", unread
+                self.phone.on_tap = offer
+                self.simulate([taps(15)])
+                self.assertEqual(len(self.phone.taps), 3)
+
+    def loading(self, *texts):
+        rows = "".join(f'<node text="{t}" class="android.widget.TextView" package="{PKG}" bounds="[90,{900 + 60 * i}][900,{950 + 60 * i}]"/>'
+                       for i, t in enumerate(texts))
+        return (f'<hierarchy rotation="0"><node class="android.webkit.WebView" package="{PKG}" bounds="[0,0][1080,2400]">'
+                f'{rows}</node></hierarchy>').encode()
+
+    def test_download_of_the_app_itself_is_waited_for(self):
+        # The first start after an update: 2 GB of game data, a percentage and no button. BACK would close the game.
+        begin = self.phone.now
+        def show():
+            share = int(self.phone.now - begin - 5) // 2
+            return screen("Chơi") if share >= 100 else self.loading("Installing 6/66", f"{share}%", f"{20 * share} MB / 1998 MB")
+        self.phone.screen = show
+        result = self.simulate([taps(10)])
+        self.assertEqual((result["status"], result["message"]), ("pass", "Đã mở ứng dụng và bấm ngẫu nhiên 10 lần."), result)
+        notes = self.notes(result)
+        self.assertIn(sum("đang tải dữ liệu" in line for line in notes), range(5, 9))  # every half minute
+        self.assertFalse([line for line in notes if "Đã rời" in line])
+        self.assertTrue(any(re.search(r"• [4-6]\d%$", line) for line in notes), notes)
+
+    def test_download_that_stops_or_never_ends_has_a_limit(self):
+        begin = self.phone.now
+        for text, longest in ((lambda: "42%", 400), (lambda: f"{int(self.phone.now) % 99}%", 1300)):
+            started = self.phone.now
+            self.phone.screen = lambda: self.loading("Đang tải", text())
+            result = self.simulate([taps(10)])
+            self.assertEqual((result["status"], self.phone.taps), ("skip", []))
+            self.assertLess(self.phone.now - started, longest)
+
+    def test_a_percentage_on_an_ordinary_screen_is_not_a_download(self):
+        shows = lambda raw: bool(d._progress(monkey.parse(raw), PKG))
+        self.assertTrue(shows(self.loading("Đang tải 7 %")))
+        self.assertFalse(shows(self.loading("Đang tải", "100%")))
+        self.assertFalse(shows(self.loading("Đang tải")))
+        self.assertFalse(shows(self.loading(*[f"Giảm {n}%" for n in range(10, 19)])))
+        self.assertFalse(shows(screen("Mua", text="Giảm 50%")))
+
+    def test_small_views_over_a_native_game_are_left_alone(self):
+        self.phone.opens = f"{PKG}/vn.moss.game.MyNativeActivity"
+        self.phone.view = "    View Hierarchy:\n   android.app.NativeActivity$NativeContentView{875396c V.ED.....}"
+        image = f'<node class="android.widget.ImageView" package="{PKG}" bounds="[300,900][780,1400]"/>'
+        self.phone.screen = lambda: screen(text="", extra=f'<node class="android.view.View" package="{PKG}" bounds="[0,0][1080,2400]"/>' + image)
+        with patch.multiple(d.monkey, **REAL):
+            self.assertEqual(self.simulate([taps(60)])["status"], "pass")
+        spots = [tuple(map(int, line.split()[1:])) for line in self.tapped()]
+        self.assertFalse([p for p in spots if 300 <= p[0] < 780 and 900 <= p[1] < 1400])
 
     def test_game_is_forgotten_after_an_ordinary_screen(self):
         shown = iter([CANVAS, screen("Cửa hàng")])

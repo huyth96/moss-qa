@@ -437,3 +437,169 @@ class InstallTests(TestCase):
         with self.assertRaises(play.InstallUnavailable):
             self.run_install()
         self.assertEqual(self.s.requests,[])
+
+
+def installed_page(first='Update', second='Uninstall', more=None, enabled=True, others=True, extra=(), news='', device=()):
+    """The listing of an installed app, read from a tablet: another device below it still offers Install."""
+    root = E.Element('hierarchy', rotation='0')
+    def node(parent, label='', box='[0,0][380,380]', kind='view.View', tap=False, on=True):
+        return E.SubElement(parent, 'node', {'package': play.STORE, 'class': 'android.' + kind, 'text': '', 'content-desc': label,
+                            'clickable': str(tap).lower(), 'enabled': str(on).lower(), 'password': 'false', 'bounds': box})
+    def button(parent, label, box, inner, on=True):
+        block = node(parent, box=box, tap=True, on=on)
+        node(node(block, label, inner), label, inner, 'widget.TextView')
+        node(block, box=box, kind='widget.Button')
+    column = node(root, box='[31,20][231,380]')
+    node(column, 'Moss QA', '[34,22][48,31]', 'widget.TextView', True)
+    node(column, 'Moss Demo (Early Access)', '[34,31][162,45]', 'widget.TextView')
+    node(column, '352 MB', '[49,50][63,61]')
+    row = node(column, box='[31,61][231,77]')
+    if first:
+        button(row, first, '[34,65][64,77]', '[44,69][55,74]', enabled)
+    if second:
+        button(row, second, '[68,65][98,77]', '[76,69][90,74]')
+    if others:
+        node(column, 'Available on more devices', '[34,179][80,185]', 'widget.TextView')
+        button(column, 'Install', '[211,193][231,205]', '[216,197][226,202]')
+    if device:  # the same account has the app on another phone too
+        node(column, 'Redmi 9', '[47,264][78,270]', 'widget.TextView')
+        node(column, 'Installed', '[51,271][66,275]', 'widget.TextView')
+        for i, words in enumerate(device):
+            button(column, words, f'[{211 - 34 * i},263][{231 - 34 * i},275]', f'[{212 - 34 * i},267][{226 - 34 * i},272]')
+    for i, words in enumerate(extra):  # apps that Play advertises beside the listing
+        button(root, words, f'[320,{60 + 20 * i}][368,{76 + 20 * i}]', f'[330,{64 + 20 * i}][360,{72 + 20 * i}]')
+    if news:
+        node(column, news, '[34,205][90,211]', 'widget.TextView')
+    if more:
+        node(column, more, '[34,217][90,223]', 'widget.TextView')
+    return E.tostring(root, encoding='utf8')
+
+
+class UpdateGuest(Guest):
+    """The app is installed. Play replaces it `install_after` seconds after the tap."""
+    def __init__(self):
+        super().__init__()
+        self.pages = [installed_page()]
+        self.install_after = 60
+        self.missing = False  # Android has no package for a moment while it is replaced
+    def shell(self, cmd, timeout=0):
+        if cmd.startswith(f'dumpsys package {PKG} '):
+            done = self.when is not None and self.seconds >= self.when + self.install_after
+            if done and self.missing:
+                self.missing = False
+                return ''
+            code, day = (547, '2026-12-28 09:00:00') if done else (532, '2026-12-18 18:00:05')
+            return f'    versionCode={code} minSdk=24 targetSdk=36\n    lastUpdateTime={day}'
+        return super().shell(cmd, timeout)
+
+
+class UpdateTests(TestCase):
+    def setUp(self):
+        self.s = UpdateGuest()
+        clock = patch.object(play.time, 'monotonic', side_effect=lambda: self.s.seconds)
+        clock.start()
+        self.addCleanup(clock.stop)
+        self.notes = []
+
+    def run_update(self):
+        play.update(self.s, PKG, self.notes.append)
+
+    def refused(self, words):
+        with self.assertRaises(play.InstallUnavailable) as error:
+            self.run_update()
+        self.assertIn(words, str(error.exception))
+
+    def test_update_is_pressed_once_and_waited_for(self):
+        self.s.missing = True
+        self.s.pages = [installed_page()] * 4 + [installed_page('Cancel', 'Open', more='12% of 352 MB')]
+        self.run_update()
+        self.assertEqual(self.s.requests, ['input tap 49 71'])
+        self.assertGreaterEqual(self.s.seconds, self.s.when + 60)
+        self.assertEqual(self.notes[-1], 'Đã cập nhật ứng dụng từ CH Play.')
+
+    def test_only_update_beside_uninstall_counts(self):
+        there = play.Action((34, 65, 64, 77), ((68, 65, 98, 77),))
+        self.assertEqual(play.parse_update(installed_page()), there)
+        self.assertEqual(play.parse_update(installed_page('Cập nhật', 'Gỡ cài đặt')), there)
+        self.assertEqual(play.parse_update(installed_page('Ca\u0323\u0302p nha\u0323\u0302t', 'Gỡ cài đặt')), there)
+        self.assertEqual(play.parse_update(installed_page('Uninstall', 'Update')),
+                         play.Action((68, 65, 98, 77), ((34, 65, 64, 77),)))
+        for offer in (installed_page('Open'), installed_page('Mở', 'Gỡ cài đặt')):
+            self.assertEqual(play.parse_update(offer), 'none')
+        for unsure in (installed_page(second=''), installed_page(enabled=False), installed_page('Open', extra=('Update',)),
+                       installed_page('Open', extra=('Update', 'Update')), installed_page('Install', ''), b'', b'<hierarchy></hierarchy>', page()):
+            self.assertIsNone(play.parse_update(unsure))
+        self.assertEqual(play.parse_update(installed_page(extra=('Update', 'Install'))), there)
+        self.assertEqual(play.parse_update(installed_page('Cancel', 'Open', more='12% of 352 MB')), 'pending')
+
+    def test_buttons_for_another_device_are_never_used(self):
+        there = play.Action((34, 65, 64, 77), ((68, 65, 98, 77),))
+        for device in (('Uninstall',), ('Uninstall', 'Update')):
+            self.assertEqual(play.parse_update(installed_page(device=device)), there)
+            # The header has no Uninstall, or Play offers nothing for this phone: never fall back to the other one.
+            for page_ in (installed_page('Update', '', device=device), installed_page('Open', '', device=device),
+                          installed_page('', '', device=device), installed_page('Open', device=device)):
+                self.assertNotIsInstance(play.parse_update(page_), play.Action)
+        self.assertEqual(play.parse_update(installed_page('Open', device=('Uninstall',))), 'none')
+
+    def test_notes_of_the_new_version_are_not_a_prompt(self):
+        there = play.Action((34, 65, 64, 77), ((68, 65, 98, 77),))
+        for words in ('Đăng nhập nhận quà 7 ngày', 'Sign in with Google added', 'Not enough space warning fixed'):
+            self.assertEqual(play.parse_update(installed_page(more=words)), there)
+            self.assertEqual(play.parse_update(installed_page('Open', more=words)), 'none')
+            self.assertEqual(play.parse_update(installed_page('Cancel', 'Open', more=words, news="What's new")), 'pending')
+
+    def test_no_update_on_play(self):
+        self.s.pages = [installed_page('Open')]
+        self.refused('chưa có bản mới')
+        self.assertEqual(self.s.requests, [])
+        self.assertLess(self.s.seconds, 20)
+
+    def test_update_that_play_already_started_is_not_pressed(self):
+        self.s.pages = [installed_page('Cancel', 'Open')]
+        self.s.when, self.s.install_after = 0, 30
+        self.run_update()
+        self.assertEqual(self.s.requests, [])
+
+    def test_wrong_page_sign_in_and_lost_focus_are_never_pressed(self):
+        self.s.pages = [installed_page('Cancel', '', others=False, more='Verify your account')]
+        self.refused('đăng nhập')
+        self.s = UpdateGuest()
+        self.s.intents = [INTENT.replace(PKG, 'vn.other.app')]
+        self.refused('Không xác minh được đúng trang')
+        self.s = UpdateGuest()
+        self.s.foreground = lambda _: False
+        self.refused('không còn ở phía trước')
+        self.assertEqual(self.s.requests, [])
+
+    def test_update_that_does_not_start_or_never_ends(self):
+        self.s.install_after = 10 ** 6
+        self.refused('không tải bản mới')
+        self.assertLess(self.s.seconds, 120)
+        self.s = UpdateGuest()
+        self.s.install_after = 10 ** 6
+        self.s.pages = [installed_page()] * 2 + [installed_page('Cancel', 'Open')]
+        self.refused('Quá 15 phút')
+        self.assertEqual(len(self.s.requests), 1)
+
+    def test_update_tap_is_never_repeated_after_a_lost_connection(self):
+        tap = self.s.input
+        def lost(event):
+            tap(event)
+            self.s.unsure = True
+            self.s.seconds += 60
+        self.s.input, self.s.install_after = lost, 90
+        self.s.pages = [installed_page()] * 6 + [installed_page('Cancel', 'Open')]
+        self.run_update()
+        self.assertEqual(len(self.s.requests), 1)
+
+    def test_cancel_while_updating(self):
+        pause = self.s.pause
+        def stop(seconds=0):
+            if self.s.when is not None:
+                raise devices._Cancelled()
+            pause(seconds)
+        self.s.pause = stop
+        with self.assertRaises(devices._Cancelled):
+            self.run_update()
+        self.assertEqual(len(self.s.requests), 1)

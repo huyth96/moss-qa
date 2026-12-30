@@ -48,6 +48,8 @@ PAGE_DOWN = "Trang web của ứng dụng không tải được. Kiểm tra mạ
 # reader/Screen.java. It reads screens that `uiautomator dump` gives up on because they never stand still.
 READER = Path(__file__).resolve().parent / "screen.jar"
 _ON_PHONE = "/data/local/tmp/mossqa.jar"
+LOADING = 900  # seconds that one app may spend on a download that it shows as a percentage
+STUCK = 90  # seconds without any progress in it
 PATIENCE = 120  # seconds that one session waits in total for a phone that dropped off
 STAY_ON = "stay_on_while_plugged_in"
 # AC + USB. The switch in Developer options writes 7 or 15, so 3 is always ours.
@@ -65,6 +67,10 @@ _ENGINE = re.compile(
     r"[\w.]+/(?:[\w.]+\.(?:Godot\w*|\w*UnityPlayer\w*|Cocos2dx\w*|DefoldActivity)"
     r"|(?:org\.cocos2dx|com\.cocos|com\.epicgames|com\.google\.androidgamesdk|android\.app)\.(?:\w+\.)*"
     r"(?:App|Game|Native)Activity)")
+
+
+# The view that android.app.NativeActivity puts in its window. Android draws nothing in it.
+_NATIVE = "android.app.NativeActivity$NativeContentView"
 
 
 class _Cancelled(Exception):
@@ -88,6 +94,19 @@ class _Busy(RuntimeError):
 class _UpdateBlocked(RuntimeError):
     def __init__(self):
         super().__init__("Ứng dụng yêu cầu cập nhật để tiếp tục. Đã dừng kiểm thử.")
+
+
+def _update_app(session, package, note):
+    """The app refuses to go on without an update: get it from CH Play, the way its own button would."""
+    note("Ứng dụng bắt buộc cập nhật • tìm bản mới trên CH Play")
+    session.stop_app(package)
+    try:
+        play_install.update(session, package, note)
+    except play_install.InstallUnavailable as exc:
+        raise RuntimeError(f"Ứng dụng yêu cầu cập nhật. {exc}") from None
+    session.pause(5)
+    play_install.leave_listing(session, package)
+    session.new_app()
 
 
 @dataclass(frozen=True)
@@ -194,6 +213,7 @@ class _Session:
         self.game = ""  # title of the window that was a game canvas when a screen was last readable
         self.token = ""  # the window that `moving` and `canvas` are about
         self.canvas = None  # last readable screen of a game: it shows where the ads are
+        self.native = {}  # whether native code draws a window, by the token of that window
         self.reader = 3 if self.pushed else 0  # how often it may still fail in a row
         self.last = b""  # the last screen that could be read
         self.earlier = b""  # the same screen a moment before, when it was moving
@@ -206,6 +226,7 @@ class _Session:
         self.swipes = self.vain = 0  # since the page changed, and since the last tap
         self.unread = 0  # screens in a row that are no game and could not be read
         self.quits = 0  # times the app ended by itself, without a crash
+        self.loading = LOADING  # seconds left for downloads of the app itself
         self.backed = False  # BACK was pressed since the last random tap
         self.rng = None
         self.seen = Counter()
@@ -815,6 +836,11 @@ class _Session:
             if self.unread >= 2:
                 note("Android không đọc được màn hình này • dừng bấm ngẫu nhiên")
                 break
+            if target is None and not self.unread and self.loading > 0 and _progress(monkey.parse(self.last), self.ui):
+                waited = self.wait_loading(package, note)
+                deadline += waited
+                if waited:
+                    continue
             # Nothing here, or nothing new: there may be more further down the page.
             if (target is None or target.kind == "button" and self.seen[target.key]) and self.scroll():
                 self.unread = 0
@@ -843,6 +869,30 @@ class _Session:
             raise RuntimeError(NOT_BACK)
         return done
 
+    def wait_loading(self, package, note):
+        """Let the app finish its own download. BACK would only stop it. Returns the seconds of real progress."""
+        note("Ứng dụng đang tải dữ liệu • đợi tải xong")
+        started = moved = told = time.monotonic()
+        shown = None
+        while time.monotonic() - started < self.loading and time.monotonic() - moved < STUCK:
+            now = _progress(monkey.parse(self.last), self.ui)
+            if not now:
+                break
+            if now != shown:
+                shown, moved = now, time.monotonic()
+            if time.monotonic() - told >= 30:
+                told = time.monotonic()
+                self.emit(f"Ứng dụng đang tải dữ liệu • {now[0]}")
+            self.pause(3)
+            window = self._own_window(package)
+            if window is None or window.token != self.token or not self.dump():
+                break
+        self.loading -= time.monotonic() - started
+        if time.monotonic() - moved >= STUCK:
+            self.loading = 0
+            note("Ứng dụng ngừng tải dữ liệu giữa chừng")
+        return time.monotonic() - started if self.loading > 0 else 0
+
     def scroll(self):
         """Show more of a long page. False when the last swipe changed nothing, or there is no list."""
         if self.path is None or self.swipes >= 5 or self.vain >= 8 or self.swiped == self.screen:
@@ -866,6 +916,8 @@ class _Session:
         engine = bool(_ENGINE.fullmatch(window.title))
         if window.token != self.token:
             # A dialog of a game carries the title of the game, but it can be read.
+            if self.native.get(self.token):
+                self.game = ""  # and it is asked about anew
             self.token, self.moving, self.canvas = window.token, 0, None
         for attempt in range(3):
             if attempt:
@@ -908,6 +960,8 @@ class _Session:
                 self.canvas = tree if canvas else None
                 # A web page in front of a game, such as a consent form, is not the game.
                 game = canvas or engine and not _web_page(tree, size)
+            if not game and _blank(tree) and self.drawn_natively(window):
+                game, self.game, self.canvas, self.path = True, window.title, tree, None
             target = monkey.choose(self.canvas if tree is None and game else tree, window.package, size, self.rng, self.seen)
             if target and target.kind != "button" and not game:
                 continue  # unreadable, or a page whose content is not there yet
@@ -916,6 +970,28 @@ class _Session:
         self.moving = 0  # says nothing about a game that opens next
         self.unread += 1
         return None
+
+    def drawn_natively(self, window):
+        """Does native code draw this whole window, as a game with an engine of its own does?
+
+        Android then shows one empty frame, the same as for a page that is still loading.
+        """
+        if window.token in self.native:
+            return self.native[window.token]
+        if not _COMPONENT.fullmatch(window.title):
+            return False
+        try:
+            # A dialog carries the title of the activity behind it, but it is another window.
+            kind = re.search(r"\bty=(\w+)", self.shell(
+                f"dumpsys window windows | grep -A 8 -E 'Window #[0-9]+ Window[{{]{window.token} ' || true"))
+            views = self.shell(f"dumpsys activity '{window.title}' | grep -F -e 'View Hierarchy' -e '{_NATIVE}' || true") \
+                if kind and kind[1] in ("BASE_APPLICATION", "1") else ""
+        except RuntimeError:
+            return False  # too busy to answer: ask again at the next look
+        # A busy app answers without its views. That says nothing yet.
+        if kind and (views or kind[1] not in ("BASE_APPLICATION", "1")):
+            self.native[window.token] = _NATIVE in views
+        return self.native.get(window.token, False)
 
     def recover(self, package):
         """Come back from another window with BACK and the app's launcher, never with a tap."""
@@ -971,6 +1047,24 @@ class _Session:
                 return
             self.back()
         self.reopen(package)
+
+
+def _blank(tree):
+    """Nothing on this screen has a text, a button or a web page."""
+    return tree is None or not any(
+        n.get("text") or n.get("content-desc") or n.get("clickable") == "true" or n.get("class", "").endswith("WebView")
+        for n in tree.iter("node"))
+
+
+def _progress(tree, package):
+    """The texts of a screen that only shows a percentage and has nothing to press, [] for any other screen."""
+    nodes = [n for n in (tree.iter("node") if tree is not None else ())
+             if n.get("package") == package and n.get("visible-to-user") != "false"]
+    if any(n.get("clickable") == "true" or n.get("scrollable") == "true" for n in nodes):
+        return []
+    texts = [t.strip() for n in nodes for t in (n.get("text", ""), n.get("content-desc", "")) if t.strip()]
+    share = [t for t in texts if re.search(r"(?<![\d.,])\d{1,3}(?:[.,]\d+)?\s?%", t)]
+    return share + texts if share and len(texts) <= 8 and not any(re.search(r"(?<!\d)100\s?%", t) for t in share) else []
 
 
 def _shows(tree, package):
@@ -1120,12 +1214,13 @@ def run_device(machine: dict, package: str, steps: list[dict], folder: Path,
     return result
 
 
-def _success(fresh, taps, wanted):
+def _success(fresh, taps, wanted, updated=False):
+    source = "Đã cài từ CH Play, mở ứng dụng và " if fresh else "Đã cập nhật từ CH Play, mở ứng dụng và " if updated else ""
     if wanted:
         tapped = f"bấm ngẫu nhiên {taps if taps == wanted else f'{taps}/{wanted}'} lần"
-        return ("Đã cài từ CH Play, mở ứng dụng và " if fresh else "Đã mở ứng dụng và ") + tapped + "."
-    if fresh:
-        return "Đã cài từ CH Play, mở ứng dụng và hoàn tất kiểm thử."
+        return (source or "Đã mở ứng dụng và ") + tapped + "."
+    if source:
+        return source + "hoàn tất kiểm thử."
     return "Đã mở ứng dụng và hoàn tất các bước kiểm thử."
 
 
@@ -1141,29 +1236,11 @@ def _run_app(session, machine, package, steps, folder, stop, emit, close, auto_i
     launched = False
     taps = wanted = 0
     session.emit = note
-    try:
-        package = validate_package(package)
-        steps = validate_steps(steps)
-        wanted = sum(s["count"] for s in steps if s["type"] == "random")
-        if (not isinstance(machine, dict) or machine.get("serial") != session.serial
-                or machine.get("slot") != session.slot or stop is not session.stop):
-            raise ValueError("Máy hoặc phiên kiểm thử không khớp.")
-        folder = Path(folder).resolve()
-        folder.mkdir(exist_ok=True, parents=True)
-        dest = folder / f"may-{number(session.slot)}-{uuid4().hex[:12]}"
-        note(f"{session.name} • {package}")
-        session.begin_app()
-        note("Kiểm tra ứng dụng trên máy")
-        freshly_installed = not play_install.installed(session, package)
-        if freshly_installed:
-            if auto_install is not True:
-                raise _Missing("Ứng dụng chưa cài. Bật tự cài trong Cấu hình hoặc mở CH Play.")
-            play_install.install(session, package, note)
-            note("Đang đợi Android hoàn tất đăng ký ứng dụng…")
-            session.pause(5)
-            if not play_install.installed(session, package):
-                raise _Missing("CH Play chưa cài được đúng tên gói. Đã dừng trước khi mở ứng dụng.")
-            play_install.leave_listing(session, package)
+
+    def test(fresh):
+        """Open the app and go through the steps. Returns how many random taps were made."""
+        nonlocal launched, taps
+        taps = 0
         info = session.shell(f"dumpsys package {package} | grep -m1 versionName= || true")
         match = re.search(r"versionName=([^\r\n]+)", info)
         if match:
@@ -1176,7 +1253,7 @@ def _run_app(session, machine, package, steps, folder, stop, emit, close, auto_i
         session.since = session.clock()
         session.moving = 0  # reads of CH Play say nothing about this app
         launched = True
-        session.launch_package(package, fresh=freshly_installed)
+        session.launch_package(package, fresh=fresh)
         # A tap or assertion reads the screen itself. Check before an initial
         # wait too, so a mandatory update never consumes the whole test delay.
         if steps and steps[0]["type"] == "wait":
@@ -1201,9 +1278,60 @@ def _run_app(session, machine, package, steps, folder, stop, emit, close, auto_i
             session.clear_way(package)
             session.checked_screen(package)
         session.verified(package, taps, last_look)
+        return taps
+
+    try:
+        package = validate_package(package)
+        steps = validate_steps(steps)
+        wanted = sum(s["count"] for s in steps if s["type"] == "random")
+        if (not isinstance(machine, dict) or machine.get("serial") != session.serial
+                or machine.get("slot") != session.slot or stop is not session.stop):
+            raise ValueError("Máy hoặc phiên kiểm thử không khớp.")
+        folder = Path(folder).resolve()
+        folder.mkdir(exist_ok=True, parents=True)
+        dest = folder / f"may-{number(session.slot)}-{uuid4().hex[:12]}"
+        note(f"{session.name} • {package}")
+        session.begin_app()
+        note("Kiểm tra ứng dụng trên máy")
+        freshly_installed = not play_install.installed(session, package)
+        if freshly_installed:
+            if auto_install is not True:
+                raise _Missing("Ứng dụng chưa cài. Bật tự cài trong Cấu hình hoặc mở CH Play.")
+            play_install.install(session, package, note)
+            note("Đang đợi Android hoàn tất đăng ký ứng dụng…")
+            session.pause(5)
+            if not play_install.installed(session, package):
+                raise _Missing("CH Play chưa cài được đúng tên gói. Đã dừng trước khi mở ứng dụng.")
+            play_install.leave_listing(session, package)
+        updated = False
+        while True:
+            try:
+                taps = test(freshly_installed and not updated)
+                break
+            except _UpdateBlocked:
+                if updated:
+                    raise RuntimeError("Ứng dụng vẫn yêu cầu cập nhật dù đã lên bản mới nhất trên CH Play.") from None
+                if auto_install is not True:
+                    raise
+            # What the app showed is the evidence if there is no update to be had.
+            prompt = session.last
+            try:
+                session.screenshot(package, dest.with_suffix(".png"))
+                result["screenshot"] = str(dest.with_suffix(".png"))
+            except _Cancelled:
+                raise
+            except Exception:
+                pass
+            try:
+                _update_app(session, package, note)
+            except Exception:
+                session.last = prompt
+                raise
+            updated = True
+            result["screenshot"] = ""
         if wanted and not taps:
             raise _Missing(NO_BUTTON)
-        result.update(status="pass", message=_success(freshly_installed, taps, wanted))
+        result.update(status="pass", message=_success(freshly_installed, taps, wanted, updated))
     except _Cancelled:
         result.update(status="cancel", message="Đã dừng theo yêu cầu.")
     except (_Missing, play_install.InstallUnavailable) as exc:
@@ -1215,9 +1343,10 @@ def _run_app(session, machine, package, steps, folder, stop, emit, close, auto_i
         if launched and session.ready and not stop.is_set():
             passed = result["status"] == "pass"
             try:
-                session.verified(package, passed and taps,
-                                 lambda: session.screenshot(package, dest.with_suffix(".png")))
-                result["screenshot"] = str(dest.with_suffix(".png"))
+                if not result["screenshot"]:
+                    session.verified(package, passed and taps,
+                                     lambda: session.screenshot(package, dest.with_suffix(".png")))
+                    result["screenshot"] = str(dest.with_suffix(".png"))
             except _Cancelled:
                 pass
             except Exception:

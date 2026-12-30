@@ -808,7 +808,7 @@ def choose(tree, package, size, rng, seen) -> Target | None:
     if not (selling or asking or uncertain) and (
             surface or not controls and not inputs and sum(map(len, texts)) <= 60):
         # Small native views over a game are nearly always ads, named or not.
-        overlays = [n.rect for n in nodes if surface and n.rect and _area(n.rect) <= total / 2]
+        overlays = [n.rect for n in nodes if n.rect and _area(n.rect) <= total / 2]
         point = _point(display, bounds, holes + overlays, rng)
         if point and (not safe or rng.random() < .5):
             return point

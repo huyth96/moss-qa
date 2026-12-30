@@ -13,6 +13,11 @@ import xml.etree.ElementTree as ET
 
 STORE = "com.android.vending"
 INSTALL = {"install", "cài đặt"}
+UPDATE = {"update", "cập nhật"}
+OTHER_DEVICE = {"installed", "đã cài đặt"}
+OTHER_DEVICES = ("available on more devices", "available on other devices", "có trên nhiều thiết bị", "có trên các thiết bị", "có trên thiết bị khác", "có sẵn trên")
+REMOVE = {"uninstall", "gỡ cài đặt"}
+NEWS = ("what's new", "what’s new", "tính năng mới", "có gì mới", "thông tin mới")
 MORE_DEVICES = {"install on more devices", "cài đặt trên các thiết bị khác",
                 "cài đặt trên nhiều thiết bị hơn", "cài đặt trên thiết bị khác"}
 DEVICE_CHOICE = "CH Play yêu cầu chọn thiết bị. Hãy cài trực tiếp trên máy cần kiểm thử."
@@ -54,6 +59,7 @@ FACTS = (
                r"|(?:dành cho|xếp hạng) \d+|\d+\+$"),
 )
 WAIT_SECONDS = 300
+UPDATE_SECONDS = 900  # a game can be hundreds of megabytes
 STORE_START_SECONDS = 15
 # Android 9 and 10 print TaskRecord{… A=package …}, later versions Task{… A=uid:package …}.
 STORE_TASK = re.compile(r"(?m)^\s*\*\s*Recent #\d+:\s*Task(?:Record)?\{[^\r\n]*?#(\d+)\b[^\r\n]*"
@@ -423,3 +429,150 @@ def install(session,package,note):
     else:
         raise InstallUnavailable(reason)
     _wait_for_package(session,package,note)
+
+
+def parse_update(raw):
+    """The Update button of the listing on screen, 'pending', 'none' when Play offers no update, or None."""
+    start,end=raw.find(b'<hierarchy'),raw.rfind(b'</hierarchy>')
+    if start<0 or end<start:
+        return None
+    try:
+        root=ET.fromstring(raw[start:end+12])
+    except ET.ParseError:
+        return None
+    elements=list(root.iter('node'))
+    if not elements or any(e.get('package')!=STORE for e in elements):
+        return None
+    parents={e:parent for parent in root.iter() for e in parent}
+    labels={e:_labels(e) for e in elements}
+    texts=set().union(*labels.values())
+    if any(e.get('password')=='true' or e.get('class','').endswith(('EditText','Dialog')) for e in elements):
+        raise InstallUnavailable('CH Play đang yêu cầu nhập liệu hoặc xác nhận. Hãy kiểm tra thủ công.')
+
+    def buttons(words):
+        """Each clickable node that holds one of these words and nothing else."""
+        found=[]
+        for node in elements:
+            if not labels[node] & words:
+                continue
+            for _ in range(5):
+                if node is None or node.tag!='node':
+                    break
+                if node.get('clickable')=='true':
+                    own=set().union(*(labels[e] for e in node.iter()))
+                    nested=any(e is not node and e.get('clickable')=='true' for e in node.iter())
+                    if own<=words and not nested and node.get('enabled')=='true' and _rect(node) and node not in found:
+                        found.append(node)
+                    break
+                node=parents.get(node)
+        return found
+
+    # Only the header of an installed app has Uninstall, with Update beside it. An advertised app has neither.
+    # Further down, the list of the owner's other devices can repeat both for each of them.
+    remove=sorted(buttons(REMOVE),key=lambda n:_rect(n)[1])
+    if not remove and not any(t.startswith(DETAILS+NEWS) for t in texts):
+        # Not a listing. On one, the notes of a new version may well begin with 'Sign in' or 'Try again'.
+        for phrases,message in BLOCKS:
+            if any(t.startswith(phrases) for t in texts):
+                raise InstallUnavailable(message.replace('không thể cài', 'không thể cập nhật'))
+    if texts & {'cancel','hủy','huỷ'} and not texts & UPDATE:
+        return 'pending'
+    if not remove:
+        return None
+    x,y,r,b=_rect(remove[0])
+    if (len(remove)>1 and _rect(remove[1])[1]<b or
+            any(_rect(n) and _rect(n)[1]<y and any(t in OTHER_DEVICE or t.startswith(OTHER_DEVICES) for t in labels[n])
+                for n in elements)):
+        return None  # that Uninstall belongs to another device
+    # Both lie in one flat row. A suggested app at the same height is in another column.
+    row=parents.get(remove[0])
+    while row is not None and row.tag=='node' and not any(n in row.iter() for n in buttons(UPDATE)):
+        row=parents.get(row)
+    box=_rect(row) if row is not None and row.tag=='node' else None
+    beside=[n for n in buttons(UPDATE) if box and box[3]-box[1]<=3*(b-y) and n in row.iter() and
+            _rect(n)[1]<b and _rect(n)[3]>y and (_rect(n)[2]<=x or _rect(n)[0]>=r)]
+    if len(beside)==1:
+        return Action(_rect(beside[0]),(_rect(remove[0]),))
+    return 'none' if not texts & UPDATE else None
+
+
+def build(session, package):
+    """What changes when the app is replaced by another build, '' while it is being replaced."""
+    raw=session.shell(f"dumpsys package {package} | grep -m2 -E 'versionCode=|lastUpdateTime=' || true")
+    return ' '.join(re.findall(r'versionCode=\d+|lastUpdateTime=[\d: -]+\d',raw))
+
+
+def update(session, package, note):
+    """Called only after the installed app itself refused to go on without an update."""
+    session.pause()
+    before=build(session,package)
+    if not before:
+        raise InstallUnavailable('Không đọc được phiên bản đang cài.')
+    note('Đang tìm bản mới trên CH Play…')
+    close_old_listings(session)
+    listing=f"am start -W -a android.intent.action.VIEW -d 'market://details?id={package}' -p {STORE} 2>&1 || true"
+    session.close_shade()
+    session.unsure=False
+    result=session.shell(listing,timeout=45)
+    if session.unsure:  # the connection dropped: opening the page twice does no harm
+        result=session.shell(listing,timeout=45)
+    if not re.search(r'(?m)^Status:\s*(?:ok|timeout)\s*$',result) or 'Error:' in result:
+        raise InstallUnavailable('Không mở được trang ứng dụng. Kiểm tra CH Play trên máy.')
+    deadline=time.monotonic()+55
+    settled=time.monotonic()+STORE_START_SECONDS
+    previous=None
+    pressed=current=idle=0
+    reason='Không nhận diện được nút Cập nhật trên CH Play.'
+    session.pause(2)
+    while time.monotonic()<deadline:
+        session.pause()
+        now=build(session,package)
+        if now and now!=before:
+            note('Đã cập nhật ứng dụng từ CH Play.')
+            return
+        if not session.foreground(STORE):
+            if not pressed and time.monotonic()<settled:
+                previous=None
+                session.pause(1)
+                continue
+            raise InstallUnavailable('CH Play yêu cầu xử lý thủ công hoặc không còn ở phía trước.')
+        action=parse_update(session.dump())
+        token=current_task(session,package)
+        if pressed:
+            idle=idle+1 if isinstance(action,Action) else 0
+            if idle==10:
+                raise InstallUnavailable('Đã bấm Cập nhật nhưng CH Play không tải bản mới.')
+            session.pause(4)
+            continue
+        if not token:
+            previous=None
+            reason='Không xác minh được đúng trang ứng dụng trên CH Play.'
+        elif action=='pending':
+            pressed=1  # Play was already updating it
+        elif action=='none':
+            previous=None
+            current+=1
+            if current==4:  # the page can show an old state for a moment
+                raise InstallUnavailable('CH Play chưa có bản mới cho tài khoản trên máy này.')
+        elif isinstance(action,Action):
+            current=0
+            if previous==(token,action):
+                if not session.foreground(STORE) or current_task(session,package)!=token:
+                    raise InstallUnavailable('CH Play đã chuyển trang. Đã dừng trước khi bấm cập nhật.')
+                x,y,r,b=action.bounds
+                session.pause()
+                session.unsure=False
+                session.input(f'tap {(x+r)//2} {(y+b)//2}')
+                pressed=1  # also when the cable dropped at that moment: a second tap could land on Cancel
+            previous=(token,action)
+        else:
+            previous=None
+        if pressed:
+            note(f'Đang cập nhật từ CH Play. Đợi tối đa {UPDATE_SECONDS//60} phút…')
+            deadline=time.monotonic()+UPDATE_SECONDS
+            reason=f'Quá {UPDATE_SECONDS//60} phút chờ CH Play cập nhật ứng dụng.'
+        session.pause(1)
+    if build(session,package) not in ('',before):
+        note('Đã cập nhật ứng dụng từ CH Play.')
+        return
+    raise InstallUnavailable(reason)
