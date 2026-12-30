@@ -616,6 +616,14 @@ def _surface(own, total, controls):
                 above = above.parent
             if above or controls and all(c.typed for c in controls) and not any(n.texts for n in own):
                 return node
+        # Newer Godot names its view for screen readers and reports it without a size, inside a frame of
+        # the full size. That frame can also hold an ad, so it is not the surface itself.
+        for view in node.children if node.control is None else ():
+            # Its exact name: a row 'Unity 3D' that is scrolled out of sight has no size here either.
+            if view.rect is None and view.kind == "android.view.View" and view.texts == ["Godot Engine"] and not any(
+                    n.order > view.order and _area(n.rect) > total / 2 and not _inside(n, view) and
+                    n.kind.endswith(("WebView", "SurfaceView", "TextureView")) for n in own):  # an ad covers the game
+                return view
     return None
 
 

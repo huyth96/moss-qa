@@ -1594,6 +1594,19 @@ class RandomTapTests(DeviceTest):
         self.assertEqual(len(spots), 40)
         self.assertFalse([p for p in spots if 100 <= p[0] < 980 and 800 <= p[1] < 1500])
 
+    def test_godot_view_without_a_size_is_played_and_never_left(self):
+        # BACK closes such a game. It used to be pressed over and over until the run was skipped.
+        game = ('<hierarchy rotation="0"><node class="android.widget.FrameLayout" package="{0}" bounds="[0,0][1080,2400]">'
+                '<node class="android.view.View" package="{0}" content-desc="Godot Engine" bounds="[0,0][0,0]"/>'
+                '<node class="android.widget.EditText" package="{0}" clickable="true" bounds="[0,0][1080,144]"/>'
+                '</node></hierarchy>').format(PKG).encode()
+        self.phone.opens, self.phone.screen = GODOT, lambda: game
+        with patch.multiple(d.monkey, **REAL):
+            result = self.simulate([taps(15)])
+        self.assertEqual((result["status"], result["message"]), ("pass", "Đã mở ứng dụng và bấm ngẫu nhiên 15 lần."))
+        self.assertEqual(len(self.tapped()), 15)
+        self.assertFalse([line for line in self.notes(result) if "Đã rời" in line])
+
     def test_game_is_forgotten_after_an_ordinary_screen(self):
         shown = iter([CANVAS, screen("Cửa hàng")])
         self.phone.screen = lambda: next(shown, None)

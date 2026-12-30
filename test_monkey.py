@@ -223,6 +223,15 @@ def real_godot(*extra):
     return full(node(FRAME, app, holder, rid="android:id/content"))
 
 
+def sizeless_godot(*extra, inside=()):
+    """Read from four phones, Android 10 to 12: newer Godot gives its view a name and no size."""
+    app = (0, 0, 1080, 2340)
+    inner = node(FRAME, app, node(VIEW, (0, 0, 0, 0), *inside, desc="Godot Engine", focusable="true", focused="true"),
+                 node(EDIT, (0, 0, 1080, 144), click=True, focusable="true"), *extra)
+    holder = node(FRAME, app, inner, rid="godot_fragment_container")
+    return full(node(FRAME, app, holder, rid="android:id/content"))
+
+
 def native_list(rid=True):
     """A Compose/RecyclerView feed with a native ad and an MREC between the posts."""
     def name(value):
@@ -519,6 +528,46 @@ class CanvasTests(unittest.TestCase):
             points = walk(real_godot(extra), size, 60)
             self.assertEqual({t.kind for t in points}, {"point"})
             self.assertFalse([t for t in points if within(t, ad)])
+
+    def test_godot_view_without_a_size(self):
+        size = (1080, 2340)
+        self.assertIs(monkey.game(sizeless_godot(), APP, size), True)
+        points = walk(sizeless_godot(), size, 200)
+        self.assertEqual((len(points), {t.kind for t in points}), (200, {"point"}))
+        for t in points:
+            self.assertTrue(.12 * size[0] <= t.x <= .88 * size[0] and .18 * size[1] <= t.y <= .82 * size[1])
+        ad = (0, 900, 1080, 1150)
+        for extra in (banner(ad), node(FRAME, ad, node(IMAGE, ad, click=True))):
+            points = walk(sizeless_godot(extra), size, 60)
+            self.assertEqual({t.kind for t in points}, {"point"})
+            self.assertFalse([t for t in points if within(t, ad)])
+        # Buttons that the game describes to screen readers are used, except the dangerous ones.
+        play, buy = (300, 1500, 780, 1650), (300, 1000, 780, 1150)
+        described = sizeless_godot(inside=(button("Chơi", play), button("Mua 49.000đ", buy)))
+        points = walk(described, size, 80)
+        self.assertIn("Chơi", {t.label for t in points if t.kind == "button"})
+        self.assertFalse([t for t in points if within(t, buy)])
+        # A web page or a video ad that covers the game is not the game.
+        page = (0, 0, 1080, 2340)
+        self.assertIs(monkey.game(sizeless_godot(node(WEB, page, label("Ad 1 of 1", (40, 1800, 400, 1860)))), APP, size), False)
+        # Such an ad must not be pressed through either, whatever the button below it is called.
+        for kind in (WEB, SURFACE, "android.view.TextureView"):
+            for words in ("Chơi", ""):
+                covered = sizeless_godot(node(kind, page, node(VIEW, page, text="Mở", click=True)),
+                                         inside=(button(words, play),))
+                self.assertEqual({t.kind for t in walk(covered, size, 30)} - {"point"}, set(), (kind, words))
+        # A row that is scrolled out of sight has no size either, whatever it says.
+        rows = [button(f"Bài {n}", (0, 300 + 200 * n, 1080, 480 + 200 * n)) for n in range(4)]
+        for words in ("Khóa học Unity 3D", "Lập trình game với Godot", "Unity Ads", "Godot Engine cho người mới"):
+            page_of_rows = full(node(FRAME, page, node("android.widget.ScrollView", (0, 240, 1080, 2000), *rows, node(
+                VIEW, (0, 2010, 1080, 2190), desc=words, click=True), scrollable="true")))
+            self.assertIs(monkey.game(page_of_rows, APP, size), False, words)
+            self.assertEqual({t.kind for t in walk(page_of_rows, size, 40)}, {"button"}, words)
+        # An ordinary screen may hold a view without a size too.
+        for desc in ("", "Quảng cáo"):
+            form = full(node(FRAME, page, node(VIEW, (0, 0, 0, 0), desc=desc), node(EDIT, (60, 600, 1020, 740), click=True)))
+            self.assertIs(monkey.game(form, APP, size), False)
+            self.assertEqual(walk(form, size, 5), [])
 
     def test_game_tells_the_driver_when_blind_taps_are_right(self):
         page = (0, 0, 1080, 2400)
