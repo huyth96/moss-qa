@@ -600,6 +600,21 @@ class CanvasTests(unittest.TestCase):
         tree = full(node(SURFACE, (0, 0, 1080, 2400)), button("Tạm dừng", (880, 120, 1040, 240)))
         self.assertEqual({t.kind for t in walk(tree, PHONE, 40)}, {"button", "point"})
 
+    def test_closed_dialog_of_a_web_page_does_not_hide_a_button(self):
+        # Read from a tablet and an emulator: the page draws a small phone in the middle of a wide screen.
+        frame, size = (320, 40, 760, 1000), (1080, 1080)
+        dialog_kind = "android.app.Dialog"
+        intro = node(dialog_kind, frame, button("Bỏ qua", (640, 90, 740, 140)), label("Chào mừng bạn", (340, 700, 740, 760)),
+                     button("Tiếp tục", (340, 880, 740, 950)), desc="Giới thiệu")
+        offer = node(dialog_kind, frame, label("7 ngày dùng thử miễn phí", (340, 500, 740, 540)),
+                     label("Sau đó 149.000 ₫ mỗi năm", (340, 550, 740, 590)),
+                     button("Dùng thử miễn phí", (340, 700, 740, 780)), desc="Premium", click=True)
+        points = walk(full(node(WEB, (0, 0, 1080, 1080), intro, offer)), size, 20)
+        self.assertEqual({t.label for t in points}, {"Bỏ qua"})
+        # A button of the later dialog at the same place still hides it.
+        offer.append(button("Mua ngay", (600, 60, 760, 160)))
+        self.assertEqual(walk(full(node(WEB, (0, 0, 1080, 1080), intro, offer)), size, 20), [])
+
     def test_native_ad_views_over_a_game(self):
         card = node(GROUP, (0, 1200, 1080, 1500), node(IMAGE, (20, 1220, 280, 1480), click=True),
                     label("Royal Match", (300, 1240, 700, 1300)), button("Play now", (720, 1300, 1060, 1440)))

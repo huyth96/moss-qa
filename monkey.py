@@ -722,6 +722,9 @@ def choose(tree, package, size, rng, seen) -> Target | None:
         if node.control is not None:
             labels[node.control] += [t for t in node.texts if t not in labels[node.control]]
     nested = {c.parent.control for c in controls if c.parent and c.parent.control}
+    # A web page lists every dialog it could show, open or not. What such a dialog can do lies in its own
+    # buttons, which are looked at one by one; its background does nothing and hides nothing.
+    dialogs = {c for c in nested if c.kind.endswith("Dialog")}
     # A panel that holds buttons can also hold the question they answer.
     free = [t for n in own if n.control is None or n.control in nested for t in n.texts if len(t) <= 300]
     inputs = [n for n in own if n.typed]
@@ -793,7 +796,7 @@ def choose(tree, package, size, rng, seen) -> Target | None:
 
     pad = short // 50
     holes = [(r[0] - pad, r[1] - pad, r[2] + pad, r[3] + pad) for r in ads]
-    holes += [n.rect for n in banned + inputs]
+    holes += [n.rect for n in banned + inputs if n not in dialogs]
     holes += [n.rect for n in nodes if n.rect and (
         n.ident in ("status bar background", "navigation bar background") or
         n.package != package and _area(n.rect) <= total / 2)]
@@ -825,7 +828,7 @@ def choose(tree, package, size, rng, seen) -> Target | None:
         if not rect or min(rect[2] - rect[0], rect[3] - rect[1]) < least:
             continue
         over = [c.rect for c in controls if c is not control and (
-            _inside(c, control) or c.order > control.order and not _inside(control, c))]
+            _inside(c, control) or c.order > control.order and not _inside(control, c) and c not in dialogs)]
         spot = _spot(rect, holes + over, least, rng)
         if not spot:
             continue
